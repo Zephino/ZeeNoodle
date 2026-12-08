@@ -74,6 +74,7 @@ Administrators only:
 - `!cleanup since <YYYY-MM-DD>` — same scan but starting from a specific date
 - `!cleanup here <x>` — same as `last` but scoped to the current channel only
 - `!cleanup here` — clean the whole current channel: scam matches, every ZeeNoodle message, and every command or @mention sent to ZeeNoodle
+- `!cleanup server` — the same full clean as `cleanup here`, in every public, non-ignored channel, but only messages from the last 24 hours
 
 **Other**
 

@@ -6,6 +6,13 @@ Each release heading uses **`## [xx.xx.xx] — Weekday, Month D, YYYY, h:mm AM/P
 
 ---
 
+## [01.00.52] — Monday, December 7, 2026, 7:46 PM
+
+### Added
+- `cleanup server` runs the full `cleanup here` clean (scam matches, ZeeNoodle messages, commands and @mentions sent to it) in every public, non-ignored channel, for messages from the last 24 hours only. Staff wanted one command to clear recent bot clutter server-wide without a slow full-history scan.
+
+---
+
 ## [01.00.51] — Monday, December 7, 2026, 7:33 PM
 
 ### Added

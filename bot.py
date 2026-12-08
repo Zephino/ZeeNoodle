@@ -951,6 +951,7 @@ class StaffCog(commands.Cog):
             f"`{prefix}cleanup since <YYYY-MM-DD>` — delete scam messages since that date in every public channel.",
             f"`{prefix}cleanup here <x>` — delete scam messages from the last x messages in this channel only.",
             f"`{prefix}cleanup here` — clean this whole channel: scam matches, ZeeNoodle messages, and commands sent to it.",
+            f"`{prefix}cleanup server` — the same full clean in every public channel, last 24 hours only.",
             f"`{prefix}update` — check GitHub for a newer version and apply it (restarts automatically).",
             f"`{prefix}update manual` — wipe code files (keeps .env, references, ignore list), then stop for a zip upload.",
             f"`{prefix}stats` — DM you delete stats for all users (with an HTML report).",
@@ -1065,7 +1066,8 @@ class StaffCog(commands.Cog):
             f"`{prefix}cleanup last <x>` — scan the last x messages in every public channel.\n"
             f"`{prefix}cleanup since <YYYY-MM-DD>` — scan all messages since that date.\n"
             f"`{prefix}cleanup here <x>` — scan the last x messages in this channel only.\n"
-            f"`{prefix}cleanup here` — clean this whole channel, including ZeeNoodle messages and commands."
+            f"`{prefix}cleanup here` — clean this whole channel, including ZeeNoodle messages and commands.\n"
+            f"`{prefix}cleanup server` — the same full clean in every public channel, last 24 hours only."
         )
 
     @cleanup.command(name="last")
@@ -1141,6 +1143,31 @@ class StaffCog(commands.Cog):
             [ctx.channel], limit=count, after=None
         )
         await status.edit(content=f"Done. Deleted {deleted} message(s).")
+
+    @cleanup.command(name="server")
+    async def cleanup_server(self, ctx: commands.Context) -> None:
+        """Full clean of every public channel's last 24 hours: scam matches, ZeeNoodle messages, commands."""
+        if ctx.guild is None:
+            return
+        try:
+            await ctx.message.delete()
+        except discord.HTTPException:
+            pass
+        channels = self.bot._eligible_channels(ctx.guild)
+        status = await ctx.send(
+            f"Cleaning the last 24 hours in {len(channels)} channel(s) (scam matches, "
+            "ZeeNoodle messages, commands)..."
+        )
+        since = discord.utils.utcnow() - datetime.timedelta(hours=24)
+        # before=status: skip this progress note itself.
+        deleted, scanned = await self.bot._cleanup_channels(
+            channels, limit=None, after=since, before=status, bot_chat=True
+        )
+        await status.edit(
+            content=f"Done. Deleted {deleted} message(s) across {scanned} channel(s). "
+            "This note removes itself in 10 s."
+        )
+        await status.delete(delay=10)
 
     async def _cleanup_here_all(self, ctx: commands.Context) -> None:
         """Whole channel: delete scam matches, ZeeNoodle messages, and commands to it."""

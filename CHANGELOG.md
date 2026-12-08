@@ -6,6 +6,19 @@ Each release heading uses **`## [xx.xx.xx] — Weekday, Month D, YYYY, h:mm AM/P
 
 ---
 
+## [01.00.51] — Monday, December 7, 2026, 7:33 PM
+
+### Added
+- `cleanup here` with no number cleans the whole channel: scam matches, every ZeeNoodle message, and every prefix command or @mention sent to ZeeNoodle. Staff wanted one command to clear test and command clutter from a channel.
+
+### Fixed
+- `picture add` now saves the same 512 px Discord copy that the scanner reads. It saved the full-size original, whose fingerprint did not match the scanned copy, so newly added pictures were never deleted.
+- Users warned just before a restart are now put on the kick window at their next scam delete. The 5-minute arm timer only lived in memory, so a restart left them warned but never kickable.
+- Messages that start with the prefix are only skipped for admins. Before, anyone could put `^` in front of spam to bypass every filter.
+- Image downloads stop at 8 MB. A link to a huge file could fill the host's RAM.
+
+---
+
 ## [01.00.50] — Saturday, October 24, 2026, 11:32 AM
 
 ### Added

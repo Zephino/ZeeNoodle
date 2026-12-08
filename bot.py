@@ -285,8 +285,8 @@ class ZeeNoodle(commands.Bot):
         ctx = await self.get_context(message)
         if ctx.valid:
             await self.invoke(ctx)
-            return
-        if message.content.startswith(self.prefix_value):
+        # Only admins skip scanning; otherwise a "^" in front would hide spam.
+        if message.content.startswith(self.prefix_value) and _is_admin(message.author):
             return
         if message.guild is None:
             return
@@ -483,6 +483,10 @@ class ZeeNoodle(commands.Bot):
 
         # Already warned; 5-minute arm delay still pending.
         if existing and existing["warn_sent_at"] and not existing["kick_armed_at"]:
+            arm = self._arm_tasks.get(key)
+            if arm is None or arm.done():
+                # Arm timer was lost (bot restarted after the warning): arm now.
+                await self._arm_kick_window_after_delay(guild_id, user_id, delay=0)
             return
         # Already armed (active checked above) — nothing to do.
         if existing and existing["kick_armed_at"]:
@@ -501,9 +505,11 @@ class ZeeNoodle(commands.Bot):
             self._arm_kick_window_after_delay(guild_id, user_id)
         )
 
-    async def _arm_kick_window_after_delay(self, guild_id: int, user_id: int) -> None:
+    async def _arm_kick_window_after_delay(
+        self, guild_id: int, user_id: int, delay: float = KICK_ARM_DELAY_SECONDS
+    ) -> None:
         try:
-            await asyncio.sleep(KICK_ARM_DELAY_SECONDS)
+            await asyncio.sleep(delay)
         except asyncio.CancelledError:
             return
         key = (guild_id, user_id)
@@ -679,7 +685,13 @@ class ZeeNoodle(commands.Bot):
             async with self.session.get(fetch_url, headers=headers) as response:
                 if response.status != 200:
                     return None
-                return await response.read()
+                # Stop at 8 MB so a link to a huge file cannot exhaust RAM.
+                data = bytearray()
+                async for chunk in response.content.iter_chunked(64 * 1024):
+                    data += chunk
+                    if len(data) > _MAX_IMAGE_BYTES:
+                        return None
+                return bytes(data)
         except aiohttp.ClientError:
             return None
 
@@ -766,9 +778,13 @@ class ZeeNoodle(commands.Bot):
         *,
         limit: int | None,
         after: datetime.datetime | None,
+        before: discord.Message | None = None,
+        bot_chat: bool = False,
     ) -> tuple[int, int]:
         """Scan *channels* and delete scam messages.
 
+        With *bot_chat*, also delete every ZeeNoodle message and every message
+        sent to ZeeNoodle (prefix commands or @mentions).
         Returns ``(messages_deleted, channels_scanned)``.
         """
         cutoff = discord.utils.utcnow() - datetime.timedelta(days=14)
@@ -781,12 +797,20 @@ class ZeeNoodle(commands.Bot):
             try:
                 oldest_first = after is not None
                 async for msg in channel.history(
-                    limit=limit, after=after, oldest_first=oldest_first
+                    limit=limit, after=after, before=before, oldest_first=oldest_first
                 ):
                     if msg.author.id == bot_id:
                         # Clean up the bot's own add/command replies.
-                        if msg.content.startswith(("Now matching:", "Sent to your DMs.")):
+                        if bot_chat or msg.content.startswith(
+                            ("Now matching:", "Sent to your DMs.")
+                        ):
                             to_delete.append(msg)
+                        continue
+                    if bot_chat and (
+                        msg.content.startswith(self.prefix_value)
+                        or (self.user is not None and self.user in msg.mentions)
+                    ):
+                        to_delete.append(msg)
                         continue
                     _, _, match = await self._analyze(msg)
                     if match.matched:
@@ -926,6 +950,7 @@ class StaffCog(commands.Cog):
             f"`{prefix}cleanup last <x>` — delete scam messages from the last x messages in every public channel.",
             f"`{prefix}cleanup since <YYYY-MM-DD>` — delete scam messages since that date in every public channel.",
             f"`{prefix}cleanup here <x>` — delete scam messages from the last x messages in this channel only.",
+            f"`{prefix}cleanup here` — clean this whole channel: scam matches, ZeeNoodle messages, and commands sent to it.",
             f"`{prefix}update` — check GitHub for a newer version and apply it (restarts automatically).",
             f"`{prefix}update manual` — wipe code files (keeps .env, references, ignore list), then stop for a zip upload.",
             f"`{prefix}stats` — DM you delete stats for all users (with an HTML report).",
@@ -954,7 +979,13 @@ class StaffCog(commands.Cog):
             return
         added = []
         for attachment in images:
-            data = await attachment.read()
+            # Same download as the scanner, so the saved fingerprint matches what scans see.
+            data = await self.bot._read_attachment_image(attachment)
+            if not data:
+                await ctx.send(
+                    f"`{attachment.filename}` could not be read (over 8 MB or download failed)."
+                )
+                return
             try:
                 filename = self.bot.detector.add_image(data)
             except ValueError as exc:
@@ -1033,7 +1064,8 @@ class StaffCog(commands.Cog):
             f"Usage:\n"
             f"`{prefix}cleanup last <x>` — scan the last x messages in every public channel.\n"
             f"`{prefix}cleanup since <YYYY-MM-DD>` — scan all messages since that date.\n"
-            f"`{prefix}cleanup here <x>` — scan the last x messages in this channel only."
+            f"`{prefix}cleanup here <x>` — scan the last x messages in this channel only.\n"
+            f"`{prefix}cleanup here` — clean this whole channel, including ZeeNoodle messages and commands."
         )
 
     @cleanup.command(name="last")
@@ -1087,8 +1119,13 @@ class StaffCog(commands.Cog):
         )
 
     @cleanup.command(name="here")
-    async def cleanup_here(self, ctx: commands.Context, count: int) -> None:
-        """Scan the last *count* messages in the current channel only."""
+    async def cleanup_here(
+        self, ctx: commands.Context, count: int | None = None
+    ) -> None:
+        """Scan the last *count* messages in this channel, or the whole channel if no count."""
+        if count is None:
+            await self._cleanup_here_all(ctx)
+            return
         if count < 1 or count > 10000:
             await ctx.send("Count must be between 1 and 10 000.")
             return
@@ -1104,6 +1141,27 @@ class StaffCog(commands.Cog):
             [ctx.channel], limit=count, after=None
         )
         await status.edit(content=f"Done. Deleted {deleted} message(s).")
+
+    async def _cleanup_here_all(self, ctx: commands.Context) -> None:
+        """Whole channel: delete scam matches, ZeeNoodle messages, and commands to it."""
+        if not isinstance(ctx.channel, discord.TextChannel):
+            await ctx.send("This command only works in a text channel.")
+            return
+        try:
+            await ctx.message.delete()
+        except discord.HTTPException:
+            pass
+        status = await ctx.send(
+            "Cleaning this whole channel (scam matches, ZeeNoodle messages, commands)..."
+        )
+        # before=status keeps this progress message out of its own scan.
+        deleted, _ = await self.bot._cleanup_channels(
+            [ctx.channel], limit=None, after=None, before=status, bot_chat=True
+        )
+        await status.edit(
+            content=f"Done. Deleted {deleted} message(s). This note removes itself in 10 s."
+        )
+        await status.delete(delay=10)
 
     @commands.group(name="ignore", invoke_without_command=True)
     async def ignore(self, ctx: commands.Context) -> None:

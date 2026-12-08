@@ -73,6 +73,7 @@ Administrators only:
 - `!cleanup last <x>` — scan the last x messages in every public, non-ignored channel and delete any scam messages (max 10 000)
 - `!cleanup since <YYYY-MM-DD>` — same scan but starting from a specific date
 - `!cleanup here <x>` — same as `last` but scoped to the current channel only
+- `!cleanup here` — clean the whole current channel: scam matches, every ZeeNoodle message, and every command or @mention sent to ZeeNoodle
 
 **Other**
 
